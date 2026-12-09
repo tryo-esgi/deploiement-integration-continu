@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main] # limité à main : sinon chaque commit de PR lance la CI deux fois
+  workflow_call: # réutilisé par release.yml (PR #2)
+
+permissions:
+  contents: read
+
+# Les noms des jobs (test, docker) sont les noms des checks requis : ne pas les changer.
+jobs:
+  test:
+    runs-on: ubuntu-24.03
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6 # version lue dans package.json (packageManager)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: |
+          pnpm exec oxlint .
+          pnpm exec eslint .
+      - name: Tests unitaires
+        run: pnpm exec vitest run
+      - name: Build (vérification des types + vite build)
+        run: pnpm build
+
+  docker:
+    needs: test # pas d'image si un test échoue
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Construction de l'image
+        run: >
+          docker build
+          --build-arg APP_VERSION=ci-${{ github.sha }}
+          --build-arg GIT_SHA=${{ github.sha }}
+          -t app:ci .
+      - name: Test de fumée du conteneur
+        run: |
+          docker run -d -p 8080:80 --name app app:ci
+          for i in $(seq 1 15); do
+            curl -fs http://localhost:8080/health && break
+            sleep 1
+          done
+          curl -fs http://localhost:8080/health || { docker logs app; exit 1; }
+          curl -fs http://localhost:8080/version.json | grep '"commit":"${{ github.sha }}"'
