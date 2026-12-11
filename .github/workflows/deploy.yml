@@ -38,3 +38,12 @@ jobs:
 
       - name: déployer sur render
         run: ./scripts/deploy.sh "$VERSION"
+
+      - name: vérifier la mise en ligne
+        run: ./scripts/wait-version.sh "$VERSION"
+
+      - name: résumé du déploiement
+        run: |
+          echo "## $VERSION en ligne" >> "$GITHUB_STEP_SUMMARY"
+          echo "- adresse : $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "- image : ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION#v}" >> "$GITHUB_STEP_SUMMARY"
