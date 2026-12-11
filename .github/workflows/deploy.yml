@@ -1,0 +1,40 @@
+name: Deploy
+
+on:
+  # appelé par release.yml une fois l'image publiée
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  # lancé à la main : redéployer n'importe quelle version, donc aussi revenir en arrière
+  workflow_dispatch:
+    inputs:
+      version:
+        description: version à déployer (par exemple v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# un seul déploiement à la fois : le suivant attend la fin du précédent
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    env:
+      VERSION: ${{ inputs.version }}
+      APP_URL: ${{ vars.APP_URL }}
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: déployer sur render
+        run: ./scripts/deploy.sh "$VERSION"
