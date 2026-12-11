@@ -12,7 +12,7 @@ permissions:
 # Les noms des jobs (test, docker) sont les noms des checks requis : ne pas les changer.
 jobs:
   test:
-    runs-on: ubuntu-24.03
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6 # version lue dans package.json (packageManager)
@@ -32,7 +32,7 @@ jobs:
 
   docker:
     needs: test # pas d'image si un test échoue
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - name: Construction de l'image
