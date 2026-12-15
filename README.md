@@ -89,6 +89,8 @@ Ce que fait le workflow **Release** :
    échoue, rien n'est publié.
 2. **`publish`** : construit l'image avec la version et le commit, la pousse sur GHCR, puis crée
    la release GitHub avec les notes de version.
+3. **`deploy`** : déploie cette image sur Render et vérifie qu'elle est en ligne (voir
+   [Déploiement](#déploiement)).
 
 | Tag Git  | Tags de l'image sur GHCR                                          |
 | -------- | ----------------------------------------------------------------- |
@@ -129,4 +131,59 @@ Vérifier qu'aucun identifiant n'est dans l'historique :
 
 ```sh
 git log -p | grep -iE "api.render.com/deploy|ghp_|password" || echo "rien"
+```
+
+## Déploiement
+
+Le déploiement est automatique : une fois l'image d'une version publiée, le job `deploy` du
+workflow **Release** appelle `.github/workflows/deploy.yml`.
+
+```
+tag vX.Y.Z → ci (tests, image) → publish (GHCR, release) → deploy (Render) → vérification en ligne
+```
+
+Ce que fait le workflow **Deploy** :
+
+1. `scripts/deploy.sh` appelle le deploy hook de Render avec l'image de la version, par exemple
+   `ghcr.io/tryo-esgi/deploiement-integration-continu:1.2.0`. L'URL du hook vient du secret
+   `RENDER_DEPLOY_HOOK_URL` et n'apparaît jamais dans les logs.
+2. `scripts/wait-version.sh` lit `/version.json` toutes les 15 s, pendant 10 minutes au plus.
+   Render répond au hook avant la fin du déploiement : le run ne passe au vert que lorsque la
+   nouvelle version est vraiment en ligne et que `/health` répond.
+3. Le résumé du run indique la version, l'adresse et l'image déployées.
+
+Un seul déploiement tourne à la fois (`concurrency`) : le suivant attend la fin du précédent. Le
+job utilise l'environnement `production`, visible dans la page **Deployments** du dépôt.
+
+## Retour arrière
+
+Les versions vers lesquelles on peut revenir sont celles de la page **Releases** : chaque tag a son
+image sur GHCR. Un tag dont l'image existe ne doit jamais être supprimé.
+
+### Automatique
+
+Si la vérification échoue, l'étape « retour arrière automatique » redéploie le tag `vX.Y.Z` qui
+précède la version demandée, vérifie qu'il est en ligne et l'écrit dans le résumé du run
+(`retour arrière : v1.1.0 → v1.0.0`). Le run reste rouge : la version demandée n'est pas en
+production.
+
+Pour le montrer sans casser l'application, lancer **Deploy** à la main avec `force_fail` coché :
+la vérification échoue exprès et le retour arrière se déclenche.
+
+### Manuel, depuis GitHub
+
+Actions › Deploy › Run workflow, saisir la version voulue (par exemple `v1.0.0`), puis Run
+workflow. L'image de cette version est redéployée puis vérifiée.
+
+### Manuel, en ligne de commande
+
+```sh
+gh workflow run deploy.yml -f version=v1.0.0
+gh run watch
+```
+
+La démonstration du retour arrière automatique se lance de la même façon :
+
+```sh
+gh workflow run deploy.yml -f version=v1.1.0 -f force_fail=true
 ```
