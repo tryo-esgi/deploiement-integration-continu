@@ -1,0 +1,74 @@
+name: Release
+
+# Se lance quand on pousse un tag de version : v1.0.0, v1.2.3…
+on:
+  push:
+    tags: ["v*.*.*"]
+
+# Par défaut, lecture seule. Le job publish reçoit seulement les droits dont il a besoin.
+permissions:
+  contents: read
+
+jobs:
+  # 1. Mêmes vérifications que la CI (lint, tests, build, image) : un test rouge = rien n'est publié
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  # 2. Construction de l'image, envoi sur GHCR, création de la release GitHub
+  publish:
+    needs: ci
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # créer la release GitHub
+      packages: write # pousser l'image sur ghcr.io
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      # Connexion à GHCR avec le jeton fourni automatiquement par GitHub : aucun mot de passe écrit
+      - name: Connexion à GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Calcule les tags de l'image à partir du tag Git (v1.2.0 → 1.2.0, 1.2, latest, sha-abc1234)
+      # et met le nom de l'image en minuscules
+      - name: Tags de l'image
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+            type=raw,value=latest
+
+      # La version (avec le « v ») et le commit sont figés dans l'image :
+      # l'app affiche « Version v1.2.0 » et /version.json renvoie {"version":"v1.2.0",…}
+      - name: Construction et envoi de l'image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ github.ref_name }}
+            GIT_SHA=${{ github.sha }}
+
+      # La release n'est créée que si l'image a bien été publiée (étape précédente réussie)
+      - name: Création de la release GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "La release $GITHUB_REF_NAME existe déjà"
+          else
+            gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi
+          echo "## Version $GITHUB_REF_NAME publiée" >> "$GITHUB_STEP_SUMMARY"
+          echo "- image : ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}" >> "$GITHUB_STEP_SUMMARY"

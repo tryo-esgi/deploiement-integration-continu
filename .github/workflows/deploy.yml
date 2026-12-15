@@ -1,0 +1,72 @@
+name: Deploy
+
+on:
+  # appelé par release.yml une fois l'image publiée
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+  # lancé à la main : redéployer n'importe quelle version, donc aussi revenir en arrière
+  workflow_dispatch:
+    inputs:
+      version:
+        description: version à déployer (par exemple v1.0.0)
+        required: true
+        type: string
+      force_fail:
+        description: "démonstration : faire échouer la vérification pour déclencher le retour arrière"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# un seul déploiement à la fois : le suivant attend la fin du précédent
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    env:
+      VERSION: ${{ inputs.version }}
+      APP_URL: ${{ vars.APP_URL }}
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # tous les tags, pour retrouver la version précédente
+
+      - name: déployer sur render
+        run: ./scripts/deploy.sh "$VERSION"
+
+      - name: vérifier la mise en ligne
+        run: ./scripts/wait-version.sh "$VERSION" ${{ inputs.force_fail && 'force' || '' }}
+
+      - name: résumé du déploiement
+        run: |
+          echo "## $VERSION en ligne" >> "$GITHUB_STEP_SUMMARY"
+          echo "- adresse : $APP_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "- image : ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION#v}" >> "$GITHUB_STEP_SUMMARY"
+
+      # seulement si une étape a échoué : on remet en ligne le tag vX.Y.Z qui précède la version demandée
+      - name: retour arrière automatique
+        if: failure()
+        run: |
+          PREV=$(git tag --list 'v*.*.*' --sort=-v:refname \
+            | awk -v cur="$VERSION" 'found && !done { print; done = 1 } $0 == cur { found = 1 }')
+          if [ -z "$PREV" ]; then
+            echo "::error::pas de version précédente trouvée pour $VERSION, retour arrière impossible"
+            exit 1
+          fi
+          echo "::warning::$VERSION a échoué, retour à $PREV"
+          ./scripts/deploy.sh "$PREV"
+          ./scripts/wait-version.sh "$PREV"
+          echo "## retour arrière : $VERSION → $PREV" >> "$GITHUB_STEP_SUMMARY"
+          # le run reste rouge : la version demandée n'est pas en ligne
+          exit 1
